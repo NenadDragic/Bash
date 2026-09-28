@@ -1,0 +1,9 @@
+---
+# Raspberry Pi – Total Update. Logikken ligger i ../common/total_update.yml
+# Kør fra denne mappe:
+#   ansible-playbook update.yml -e genstart=behov        # alle Pi'er
+#   ansible-playbook update.yml --limit pi1              # kun én
+- ansible.builtin.import_playbook: ../common/total_update.yml
+  vars:
+    update_label: Raspberry Pi
+

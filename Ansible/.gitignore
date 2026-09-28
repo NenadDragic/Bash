@@ -1,0 +1,19 @@
+# =============================================================================
+# Holdes lokalt – må ikke i det offentlige repo NenadDragic/Bash.
+# Se docs/guide.md, afsnittet "Sikkerhed – før git push".
+# =============================================================================
+
+# Guiden og PDF'en: IP-adresser, brugernavne, aliasser og sikkerhedsstatus
+docs/guide.md
+docs/*.pdf
+
+# Inventories med rigtige maskiner. Skabeloner ligger i git som inventory.ini.example
+inventory.ini
+
+# Backups, images og nøgler, hvis de nogensinde havner i mappen
+backup/
+*.img
+fr24feed.ini
+.vault_pass*
+*.retry
+__pycache__/

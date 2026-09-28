@@ -1,0 +1,6 @@
+---
+# Debian-laptop – tjek om alt er opdateret. Logikken ligger i ../common/verify.yml
+# Kør fra denne mappe:  ansible-playbook verify.yml [--limit host]
+- ansible.builtin.import_playbook: ../common/verify.yml
+  vars:
+    update_label: Debian-laptop

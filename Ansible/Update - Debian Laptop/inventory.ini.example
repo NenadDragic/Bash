@@ -1,0 +1,4 @@
+# Skabelon. Første gang:  cp inventory.ini.example inventory.ini
+# Denne laptop – køres lokalt (ingen SSH). Genstartes aldrig af playbooken.
+[laptop]
+debian-laptop ansible_connection=local ansible_python_interpreter=/usr/bin/python3

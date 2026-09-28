@@ -1,0 +1,9 @@
+---
+# Debian-laptop – Total Update. Logikken ligger i ../common/total_update.yml
+# Kør fra denne mappe:
+#   ansible-playbook update.yml                          # spørger om sudo-password
+#   (genstart sker aldrig herfra – genstart selv, hvis oversigten beder om det)
+- ansible.builtin.import_playbook: ../common/total_update.yml
+  vars:
+    update_label: Debian-laptop
+

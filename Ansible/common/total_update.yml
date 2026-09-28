@@ -1,0 +1,313 @@
+---
+# =============================================================================
+# common/total_update.yml – Total Update via Ansible (fælles for alle typer)
+#
+# Samme trin som Total_Update_RaspberryPi.sh og Total_Update_Debian.sh.
+# Trin, hvis værktøj ikke findes på en host, springes over – derfor kan den
+# samme fil bruges til Raspberry Pi, Ubuntu Server, Ubuntu Desktop og laptoppen.
+#
+# Bruges ikke direkte. Hver mappe (Update - RPI, Update - Ubuntu Server, ...)
+# har sin egen inventory.ini og en update.yml, der importerer denne fil.
+#
+# Variabler (sættes i mappens update.yml eller med -e):
+#   update_label   navn i output (fx "Raspberry Pi")
+#   update_serial  hvor mange hosts der opdateres ad gangen (standard: alle)
+#   genstart       nej (standard) | behov | alle
+#   pip            false (standard) | true
+# =============================================================================
+
+- name: "Total Update – {{ update_label | default('alle') }}"
+  hosts: all
+  become: true
+  serial: "{{ update_serial | default('100%') }}"
+  environment:
+    LC_ALL: C            # engelsk output, så tjek af apt-output virker uanset sprog på hosten
+  vars:
+    kernel_pkg_regex: 'Setting up (linux-image|raspberrypi-kernel|raspberrypi-bootloader|raspi-firmware)'
+
+  tasks:
+    # ---------------------------------------------------------------- start
+    - name: "Start · tidspunkt, model og værktøjer"
+      tags: always
+      block:
+        - name: "Start · registrér starttid"
+          ansible.builtin.set_fact:
+            start_ts: "{{ now().timestamp() | int }}"
+            login_user: "{{ ansible_env.SUDO_USER | default(ansible_user_id) }}"
+
+        - name: "Start · hardware-model"
+          ansible.builtin.shell: tr -d '\0' < /proc/device-tree/model
+          register: hw_model
+          changed_when: false
+          failed_when: false
+          check_mode: false
+
+        - name: "Start · find installerede værktøjer"
+          ansible.builtin.shell: |
+            for t in rpi-eeprom-update snap flatpak fwupdmgr pip3 npm updatedb; do
+              command -v "$t" >/dev/null 2>&1 && echo "$t"
+            done
+            true
+          register: tools_out
+          changed_when: false
+          check_mode: false
+
+        - name: "Start · gem værktøjsliste"
+          ansible.builtin.set_fact:
+            tools: "{{ tools_out.stdout_lines }}"
+
+        - name: "Start · system"
+          ansible.builtin.debug:
+            msg:
+              - "System:    {{ ansible_distribution }} {{ ansible_distribution_version }} ({{ ansible_distribution_release }})"
+              - "Model:     {{ hw_model.stdout | default('', true) or (ansible_product_name | default('ukendt')) }}"
+              - "Bruger:    {{ login_user }}"
+              - "Værktøjer: {{ tools | join(', ') or 'ingen ekstra' }}"
+
+    # ---------------------------------------------------------------- 1. APT
+    - name: "1/9 · APT — reparér afbrudte installationer (dpkg --configure -a)"
+      tags: apt
+      ansible.builtin.command: dpkg --configure -a
+      register: dpkg_fix
+      changed_when: dpkg_fix.stdout | length > 0
+
+    - name: "1/9 · APT — pakke-opdatering (update + full-upgrade)"
+      tags: apt
+      ansible.builtin.apt:
+        update_cache: true
+        upgrade: dist                               # = apt-get full-upgrade
+        dpkg_options: force-confdef,force-confold   # som i scriptet: behold egne config-filer
+      register: apt_upgrade
+
+    - name: "1/9 · APT — løs manglende afhængigheder (apt-get install -f)"
+      tags: apt
+      ansible.builtin.command: apt-get install -f -y
+      register: apt_fix
+      changed_when: apt_fix.stdout_lines | select('match', '0 upgraded, 0 newly installed, 0 to remove') | list | length == 0
+
+    # ---------------------------------------------------------------- 2. APT oprydning
+    - name: "2/9 · APT — oprydning (autoremove + autoclean)"
+      tags: apt
+      ansible.builtin.apt:
+        autoremove: true
+        autoclean: true
+
+    # ---------------------------------------------------------------- 3. EEPROM
+    - name: "3/9 · Firmware — tjek EEPROM/bootloader (rpi-eeprom-update)"
+      tags: firmware
+      ansible.builtin.command: rpi-eeprom-update
+      register: eeprom_check
+      changed_when: false
+      failed_when: false
+      check_mode: false
+      when: "'rpi-eeprom-update' in tools"
+
+    - name: "3/9 · Firmware — installér EEPROM-opdatering"
+      tags: firmware
+      ansible.builtin.command: rpi-eeprom-update -a
+      register: eeprom_apply
+      when:
+        - "'rpi-eeprom-update' in tools"
+        - "'UPDATE AVAILABLE' in (eeprom_check.stdout | default(''))"
+
+    # ---------------------------------------------------------------- 4. Snap
+    - name: "4/9 · Snap — refresh"
+      tags: snap
+      ansible.builtin.command: snap refresh
+      register: snap_refresh
+      changed_when: "'All snaps up to date' not in (snap_refresh.stdout ~ snap_refresh.stderr)"
+      failed_when: false          # fx når en snap-app kører på en desktop; vises som advarsel
+      when: "'snap' in tools"
+
+    - name: "4/9 · Snap — fjern gamle revisioner"
+      tags: snap
+      ansible.builtin.shell: |
+        snap list --all | awk '/disabled/{print $1, $3}' |
+          while read -r name rev; do
+            snap remove "$name" --revision="$rev" && echo "$name rev.$rev"
+          done
+      register: snap_clean
+      changed_when: snap_clean.stdout | length > 0
+      when: "'snap' in tools"
+
+    # ---------------------------------------------------------------- 5. Flatpak
+    - name: "5/9 · Flatpak — opdatering og oprydning"
+      tags: flatpak
+      ansible.builtin.shell: |
+        flatpak update -y --noninteractive
+        flatpak uninstall --unused -y --noninteractive
+      register: flatpak_out
+      changed_when: flatpak_out.stdout.count('Nothing to do') < 2
+      failed_when: false
+      when: "'flatpak' in tools"
+
+    # ---------------------------------------------------------------- 6. fwupd
+    - name: "6/9 · Firmware — fwupd metadata"
+      tags: firmware
+      ansible.builtin.command: fwupdmgr refresh --force
+      changed_when: false
+      failed_when: false
+      when: "'fwupdmgr' in tools"
+
+    - name: "6/9 · Firmware — fwupd tjek"
+      tags: firmware
+      ansible.builtin.command: fwupdmgr get-updates
+      register: fwupd_check
+      changed_when: false
+      failed_when: false
+      check_mode: false
+      when: "'fwupdmgr' in tools"
+
+    - name: "6/9 · Firmware — fwupd opdatér (uden automatisk genstart)"
+      tags: firmware
+      ansible.builtin.command: fwupdmgr update -y --no-reboot-check
+      register: fwupd_apply
+      failed_when: false
+      when:
+        - "'fwupdmgr' in tools"
+        - "'Upgrade' in (fwupd_check.stdout | default(''))"
+
+    # ---------------------------------------------------------------- 7. pip
+    # Slået fra som standard. Scriptets variant gør på nyere pip ingenting
+    # (--outdated + --format=freeze er ikke tilladt), og på ældre OS opgraderer
+    # den apt-installerede pakker ind i ~/.local. Her: kun --user-pakker.
+    # På Bookworm/Trixie/Ubuntu 23.04+ afviser pip --user (externally-managed).
+    - name: "7/9 · Python pip — brugerpakker (kun med -e pip=true)"
+      tags: pip
+      become: false
+      ansible.builtin.shell: |
+        set -o pipefail
+        pip3 list --user --outdated | tail -n +3 | awk '{print $1}' |
+          xargs -r pip3 install --user --upgrade --quiet
+      args:
+        executable: /bin/bash
+      register: pip_out
+      changed_when: false
+      failed_when: false
+      when:
+        - pip | default(false) | bool
+        - "'pip3' in tools"
+
+    # ---------------------------------------------------------------- 8. npm
+    # Kun "npm update -g". "npm install -g npm" er udeladt: nyeste npm
+    # understøtter ikke nødvendigvis den Node-version, distributionen leverer.
+    - name: "8/9 · npm — globale pakker (npm update -g)"
+      tags: npm
+      ansible.builtin.command: npm update -g
+      register: npm_out
+      changed_when: npm_out.rc == 0 and 'up to date' not in npm_out.stdout
+      failed_when: false
+      when: "'npm' in tools"
+
+    # ---------------------------------------------------------------- 9. updatedb
+    - name: "9/9 · updatedb — locate-database"
+      tags: updatedb
+      ansible.builtin.command: updatedb
+      changed_when: false
+      when: "'updatedb' in tools"
+
+    # ---------------------------------------------------------------- afslutning
+    - name: "Afslutning · reboot-required-flag"
+      tags: always
+      ansible.builtin.stat:
+        path: /var/run/reboot-required
+      register: reboot_flag
+
+    - name: "Afslutning · findes moduler til den kørende kerne?"
+      tags: always
+      ansible.builtin.shell: test -d "/lib/modules/$(uname -r)"
+      register: modules_dir
+      changed_when: false
+      failed_when: false
+      check_mode: false
+
+    - name: "Afslutning · saml grunde til genstart og advarsler"
+      tags: always
+      ansible.builtin.set_fact:
+        reboot_reasons: >-
+          {{ ([]
+             + (['reboot-required-flag'] if reboot_flag.stat.exists else [])
+             + (['ny kerne/firmware-pakke'] if ((apt_upgrade | default({})).stdout | default('') | regex_search(kernel_pkg_regex)) else [])
+             + (['kørende kerne er udskiftet'] if modules_dir.rc != 0 else [])
+             + (['EEPROM opdateret'] if (eeprom_apply | default({})) is changed else [])
+             + (['firmware via fwupd'] if (fwupd_apply | default({})) is changed else [])) }}
+        update_warnings: >-
+          {{ ([]
+             + (['snap: ' ~ ((snap_refresh.stderr_lines | default([])) | first | default('fejlede'))] if ((snap_refresh | default({})).rc | default(0)) != 0 else [])
+             + (['flatpak fejlede'] if ((flatpak_out | default({})).rc | default(0)) != 0 else [])
+             + (['fwupd: opdatering fejlede'] if ((fwupd_apply | default({})).rc | default(0)) != 0 else [])
+             + (['pip: ' ~ ((pip_out.stderr_lines | default([])) | select('search', '(?i)error') | first | default('fejlede'))] if ((pip_out | default({})).rc | default(0)) != 0 else [])
+             + (['npm fejlede'] if ((npm_out | default({})).rc | default(0)) != 0 else [])) }}
+
+    # Raspberry Pi OS sætter ikke altid flaget selv (set på en Pi 28/9: ny kerne,
+    # men intet flag). Skriv det her, så næste kørsel med -e genstart=behov og
+    # Total_Update-scripts også ser det. /var/run ryddes ved genstart.
+    - name: "Afslutning · markér at genstart er nødvendig (/var/run/reboot-required)"
+      tags: always
+      ansible.builtin.copy:
+        dest: /var/run/reboot-required
+        content: "*** System restart required ***\n"
+        mode: "0644"
+      when:
+        - reboot_reasons | length > 0
+        - not reboot_flag.stat.exists
+
+    - name: "Afslutning · resultat"
+      tags: always
+      vars:
+        dur: "{{ (now().timestamp() | int) - (start_ts | int) }}"
+      ansible.builtin.debug:
+        msg: >-
+          {{ ['✔ Alle opdateringstrin gennemført',
+              'Varighed: ' ~ ((dur | int) // 60) ~ 'm ' ~ ((dur | int) % 60) ~ 's (samlet for kørslen)',
+              (('⚠ Genstart anbefalet: ' ~ (reboot_reasons | join(', '))) if reboot_reasons else '✔ Ingen genstart nødvendig')]
+             + (update_warnings | map('regex_replace', '^', '⚠ ') | list) }}
+
+
+# ------------------------------------------------------------------ genstart
+# Én host ad gangen. Laptoppen (ansible_connection=local) genstartes aldrig herfra.
+- name: "Genstart én ad gangen (kun med -e genstart=behov eller -e genstart=alle)"
+  hosts: all
+  become: true
+  gather_facts: false
+  serial: 1
+  tags: always
+  tasks:
+    - name: Genstart
+      ansible.builtin.reboot:
+        msg: "Genstart efter Ansible-opdatering"
+        reboot_timeout: 900
+      register: reboot_result
+      when:
+        - (ansible_connection | default('ssh')) != 'local'
+        - >-
+          (genstart | default('nej')) == 'alle' or
+          ((genstart | default('nej')) == 'behov' and (reboot_reasons | default([]) | length > 0))
+
+
+# ------------------------------------------------------------------ oversigt
+- name: Oversigt
+  hosts: all
+  gather_facts: false
+  tags: always
+  tasks:
+    - name: Oversigt over alle hosts
+      run_once: true
+      ansible.builtin.debug:
+        msg: |-
+          {% for h in ansible_play_hosts_all %}
+          {% set hv = hostvars[h] %}
+          {% set warn = hv.update_warnings | default([]) %}
+          {% set extra = (' – advarsler: ' ~ (warn | join('; '))) if warn else '' %}
+          {% if h not in ansible_play_hosts %}
+          ✘ {{ h }}: fejlede eller kunne ikke nås
+          {% elif (hv.reboot_result | default({})) is changed %}
+          ↻ {{ h }}: opdateret og genstartet{{ extra }}
+          {% elif hv.reboot_reasons | default([]) and (hv.ansible_connection | default('ssh')) == 'local' %}
+          ⚠ {{ h }}: opdateret – genstart selv med 'sudo reboot' ({{ hv.reboot_reasons | join(', ') }}){{ extra }}
+          {% elif hv.reboot_reasons | default([]) %}
+          ⚠ {{ h }}: opdateret – genstart anbefalet ({{ hv.reboot_reasons | join(', ') }}){{ extra }}
+          {% else %}
+          ✔ {{ h }}: opdateret{{ extra }}
+          {% endif %}
+          {% endfor %}

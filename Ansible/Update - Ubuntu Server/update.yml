@@ -1,0 +1,9 @@
+---
+# Ubuntu Server – Total Update. Logikken ligger i ../common/total_update.yml
+# Kør fra denne mappe:
+#   ansible-playbook update.yml -e genstart=behov        # én server ad gangen
+#   ansible-playbook update.yml --limit server1          # kun én
+- ansible.builtin.import_playbook: ../common/total_update.yml
+  vars:
+    update_label: Ubuntu Server
+    update_serial: 1            # én server ad gangen

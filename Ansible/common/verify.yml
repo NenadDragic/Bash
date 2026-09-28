@@ -1,0 +1,198 @@
+---
+# =============================================================================
+# common/verify.yml – Tjek om hosts er fuldt opdateret (ændrer intet, udover
+# at pakkelisterne hentes på ny med apt-get update).
+#
+# Kør fra en af mapperne:  ansible-playbook verify.yml [--limit host]
+#
+# Tjekker: understøttet release, ventende apt-opgraderinger, tilbageholdte og
+# halvinstallerede pakker, om den nyeste kerne kører, reboot-flag, EEPROM,
+# Snap, Flatpak, fwupd og fejlede systemd-tjenester.
+# =============================================================================
+
+- name: "Verificér opdateringsstatus – {{ update_label | default('alle') }}"
+  hosts: all
+  become: true
+  environment:
+    LC_ALL: C
+  vars:
+    # Releases uden (gratis) sikkerhedsopdateringer pr. september 2026.
+    # Ubuntu LTS: standard support – Ubuntu Pro/ESM kan forlænge den.
+    # Fejl fra apt-get update, der betyder at en kilde ikke virker (advarsler om
+    # fx gammel nøglering ignoreres).
+    apt_source_error: 'Failed to fetch|failed to download|Release file|NO_PUBKEY|EXPKEYSIG|is not signed|^E:'
+    eol_releases:
+      stretch: "Debian 9 – support sluttede 30/6 2022"
+      buster: "Debian 10 – support sluttede 30/6 2024"
+      bullseye: "Debian 11 – support sluttede 31/8 2026"
+      bionic: "Ubuntu 18.04 – standard support sluttede 31/5 2023"
+      focal: "Ubuntu 20.04 – standard support sluttede 31/5 2025"
+      lunar: "Ubuntu 23.04 – udløb januar 2024"
+      mantic: "Ubuntu 23.10 – udløb juli 2024"
+      oracular: "Ubuntu 24.10 – udløb juli 2025"
+      plucky: "Ubuntu 25.04 – udløb januar 2026"
+      questing: "Ubuntu 25.10 – udløb juli 2026"
+
+  tasks:
+    - name: "Værktøjer"
+      ansible.builtin.shell: |
+        for t in rpi-eeprom-update snap flatpak fwupdmgr; do
+          command -v "$t" >/dev/null 2>&1 && echo "$t"
+        done
+        true
+      register: tools_out
+      changed_when: false
+      check_mode: false
+
+    - name: "apt — hent pakkelister (apt-get update)"
+      ansible.builtin.command: apt-get update
+      register: apt_update
+      changed_when: false
+      failed_when: false
+
+    - name: "apt — simulér full-upgrade"
+      ansible.builtin.command: apt-get -s dist-upgrade
+      register: apt_sim
+      changed_when: false
+      failed_when: false
+      check_mode: false
+
+    - name: "apt — tilbageholdte pakker (apt-mark showhold)"
+      ansible.builtin.command: apt-mark showhold
+      register: apt_held
+      changed_when: false
+      failed_when: false
+      check_mode: false
+
+    - name: "dpkg — halvinstallerede pakker (dpkg --audit)"
+      ansible.builtin.command: dpkg --audit
+      register: dpkg_audit
+      changed_when: false
+      failed_when: false
+      check_mode: false
+
+    - name: "Kerne — kører den nyeste installerede?"
+      ansible.builtin.shell: |
+        run=$(uname -r); flav=${run##*-}
+        newest=$(ls -1 /lib/modules | grep -- "-${flav}\$" | sort -V | tail -1)
+        echo "$run ${newest:-$run}"
+      register: kernel
+      changed_when: false
+      check_mode: false
+
+    - name: "Reboot-flag"
+      ansible.builtin.stat:
+        path: /var/run/reboot-required
+      register: reboot_flag
+
+    - name: "EEPROM (rpi-eeprom-update)"
+      ansible.builtin.command: rpi-eeprom-update
+      register: eeprom
+      changed_when: false
+      failed_when: false
+      check_mode: false
+      when: "'rpi-eeprom-update' in tools_out.stdout_lines"
+
+    - name: "Snap (snap refresh --list)"
+      ansible.builtin.command: snap refresh --list
+      register: snap_list
+      changed_when: false
+      failed_when: false
+      check_mode: false
+      when: "'snap' in tools_out.stdout_lines"
+
+    - name: "Flatpak (flatpak remote-ls --updates)"
+      ansible.builtin.command: flatpak remote-ls --updates --columns=application
+      register: flatpak_list
+      changed_when: false
+      failed_when: false
+      check_mode: false
+      when: "'flatpak' in tools_out.stdout_lines"
+
+    - name: "fwupd (fwupdmgr get-updates)"
+      ansible.builtin.command: fwupdmgr get-updates
+      register: fwupd_list
+      changed_when: false
+      failed_when: false
+      check_mode: false
+      when: "'fwupdmgr' in tools_out.stdout_lines"
+
+    - name: "systemd — fejlede tjenester"
+      ansible.builtin.command: systemctl --failed --no-legend --plain
+      register: failed_units
+      changed_when: false
+      failed_when: false
+      check_mode: false
+
+    # ------------------------------------------------------------ vurdering
+    - name: "Vurdering"
+      vars:
+        release: "{{ ansible_distribution_release }}"
+        pending: "{{ apt_sim.stdout_lines | select('match', '^Inst ') | map('split', ' ') | map(attribute=1) | list }}"
+        phased: "{{ 'deferred due to phasing' in apt_sim.stdout }}"
+        kept_back: "{{ 'have been kept back' in apt_sim.stdout }}"
+        held: "{{ apt_held.stdout_lines }}"
+        running_kernel: "{{ kernel.stdout.split(' ')[0] }}"
+        newest_kernel: "{{ kernel.stdout.split(' ')[1] }}"
+        eeprom_out: "{{ (eeprom | default({})).stdout | default('') }}"
+        snap_out: "{{ ((snap_list | default({})).stdout | default('')) ~ ((snap_list | default({})).stderr | default('')) }}"
+        flatpak_apps: "{{ (flatpak_list | default({})).stdout_lines | default([]) }}"
+        fwupd_out: "{{ (fwupd_list | default({})).stdout | default('') }}"
+        failed: "{{ failed_units.stdout_lines | map('split') | map('first') | list }}"
+      ansible.builtin.set_fact:
+        checks: >-
+          {{ [
+            (('✘ Release: ' ~ ansible_distribution ~ ' ' ~ ansible_distribution_version ~ ' (' ~ release ~ ') – ' ~ eol_releases[release] ~ '. Opdateringer lukker ikke nye huller.')
+               if release in eol_releases else
+             ('✔ Release: ' ~ ansible_distribution ~ ' ' ~ ansible_distribution_version ~ ' (' ~ release ~ ') er understøttet')),
+            (('✘ apt-get update: en kilde svarer ikke – ' ~ (apt_update.stderr_lines | select('search', apt_source_error) | first | default(apt_update.stderr_lines | first | default('ukendt fejl'))))
+               if apt_update.rc != 0 or (apt_update.stderr is search(apt_source_error))
+               else '✔ apt-get update: alle kilder svarer'),
+            (('✘ apt: ' ~ (pending | length) ~ ' ventende opgradering(er): ' ~ (pending[:12] | join(', ')) ~ (' …' if pending | length > 12 else ''))
+               if pending else '✔ apt: ingen ventende opgraderinger'),
+          ]
+          + (['ℹ apt: nogle opgraderinger er udskudt pga. phased updates (normalt på Ubuntu)'] if phased else [])
+          + (['⚠ apt: pakker holdes tilbage (kept back) – kør update igen eller undersøg'] if kept_back and not phased else [])
+          + ([('⚠ apt-mark hold: ' ~ (held | join(', ')))] if held else ['✔ Ingen tilbageholdte pakker (apt-mark hold)'])
+          + ([('✘ dpkg --audit: halvinstallerede pakker – kør "sudo dpkg --configure -a"')] if dpkg_audit.stdout | trim else ['✔ dpkg: ingen halvinstallerede pakker'])
+          + ([('⚠ Kerne: kører ' ~ running_kernel ~ ', nyeste installerede er ' ~ newest_kernel ~ ' – genstart')] if running_kernel != newest_kernel else [('✔ Kerne: kører nyeste installerede (' ~ running_kernel ~ ')')])
+          + (['⚠ Reboot-flag er sat – genstart'] if reboot_flag.stat.exists else ['✔ Intet reboot-flag'])
+          + ([] if eeprom is skipped else
+              (['⚠ EEPROM: opdatering venter på genstart'] if 'pending' in (eeprom_out | lower) else
+               (['✘ EEPROM: ny version tilgængelig – kør update.yml'] if 'UPDATE AVAILABLE' in eeprom_out else
+                (['✔ EEPROM/bootloader: up to date'] if 'up to date' in eeprom_out else
+                 ['ℹ EEPROM: ikke relevant for denne model']))))
+          + ([] if snap_list is skipped else
+              (['✔ Snap: alle opdateret'] if 'All snaps up to date' in snap_out else ['⚠ Snap: opdateringer tilgængelige']))
+          + ([] if flatpak_list is skipped else
+              ([('⚠ Flatpak: ' ~ (flatpak_apps | length) ~ ' opdatering(er) tilgængelige')] if flatpak_apps else ['✔ Flatpak: alle opdateret']))
+          + ([] if fwupd_list is skipped else
+              (['⚠ fwupd: firmware-opdatering tilgængelig'] if 'Upgrade' in fwupd_out else ['✔ fwupd: ingen firmware-opdateringer']))
+          + ([('✘ Fejlede tjenester: ' ~ (failed | join(', ')))] if failed else ['✔ Ingen fejlede systemd-tjenester']) }}
+
+    - name: "Resultat"
+      ansible.builtin.debug:
+        msg: "{{ checks }}"
+
+
+- name: "Oversigt – verificering"
+  hosts: all
+  gather_facts: false
+  tasks:
+    - name: Oversigt over alle hosts
+      run_once: true
+      ansible.builtin.debug:
+        msg: |-
+          {% for h in ansible_play_hosts_all %}
+          {% set c = hostvars[h].checks | default(none) %}
+          {% if c is none %}
+          ✘ {{ h }}: kunne ikke tjekkes
+          {% else %}
+          {% set bad = c | select('match', '^(✘|⚠)') | list %}
+          {% if bad %}
+          {{ '✘' if (bad | select('match', '^✘') | list) else '⚠' }} {{ h }}: {{ bad | length }} punkt(er) – {{ bad | map('regex_replace', '^(✘|⚠) ', '') | map('truncate', 60) | join(' | ') }}
+          {% else %}
+          ✔ {{ h }}: fuldt opdateret
+          {% endif %}
+          {% endif %}
+          {% endfor %}

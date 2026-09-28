@@ -1,0 +1,7 @@
+# Skabelon. Første gang:  cp inventory.ini.example inventory.ini  – og udfyld.
+# inventory.ini er i .gitignore, så rigtige hostnavne bliver lokalt.
+# Én host pr. linje, som alias fra ~/.ssh/config (HostName og User står dér).
+# Sæt ikke ansible_user her – det overskriver User i ~/.ssh/config.
+[pis]
+# pi1
+# pi2
