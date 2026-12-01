@@ -18,7 +18,7 @@ The projects and files included in this repository are meant to be tools and res
 | `Loppe/Loppe.sh` | [Loppe.md](Loppe/Loppe.md) | Runs `main.py`, renames `output.csv` to a timestamped file and fixes ownership. |
 | `Loppe/main.py` | [main.md](Loppe/main.md) | Downloads the product list for one Børneloppen store to `output.csv`. |
 | `Loppe/status.py` | [status.md](Loppe/status.md) | Prints, per CSV file, the number of products and the price sum for one stand. |
-| `Loppe/DatoSortFiles.sh` | [DatoSortFiles.md](Loppe/DatoSortFiles.md) | Moves dated CSV files into per-date folders, keeping the oldest per date in the root. |
+| `Loppe/DatoSortFiles.sh` | [DatoSortFiles.md](Loppe/DatoSortFiles.md) | Moves dated CSV files into per-date folders, keeping the oldest per date in the root. Never overwrites existing files. |
 | `Power_Scraper/Outlet.py` | [Outlet.md](Power_Scraper/Outlet.md) | Scrapes Power.dk outlet products in two stores to a CSV file and shows what is new. |
 | `Power_Scraper/Restsalg.py` | [Restsalg.md](Power_Scraper/Restsalg.md) | Same for Power.dk's clearance campaign. |
 | `Trendy/Trendy.py` | [Trendy.md](Trendy/Trendy.md) | Writes every `Type` × `Stream` combination from `trendyscreen-channels.xlsx` to `trendy.xlsx`. |

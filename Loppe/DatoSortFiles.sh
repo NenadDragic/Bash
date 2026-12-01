@@ -1,11 +1,17 @@
 #!/bin/bash
 
 # Move all root CSVs to date folders, keeping the oldest per date in root
-for date in $(ls ./????-??-??_*.csv 2>/dev/null | grep -oP '\d{4}-\d{2}-\d{2}' | sort -u); do
-  files=($(ls ./${date}_*.csv 2>/dev/null | sort))
+shopt -s nullglob
+declare -A seen=()
+for csv in ./[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]_*.csv; do
+  date="${csv:2:10}"
+  [[ -n "${seen[$date]:-}" ]] && continue
+  seen[$date]=1
+  files=(./"${date}"_*.csv)   # globs are already sorted
   # Keep the first (oldest) in root, move the rest
   for f in "${files[@]:1}"; do
     mkdir -p "./$date"
-    mv "$f" "./$date/"
+    mv -n "$f" "./$date/"
+    [[ -e "$f" ]] && echo "Skipped: '$f' (already exists in ./$date/)" >&2
   done
 done
