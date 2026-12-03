@@ -1,36 +1,49 @@
-# Loppe Script - Loppe.sh
+# Loppe.sh
 
-This script runs a Python script, checks for the existence of an output file, renames it with a timestamp, and changes the ownership of the resulting files.
+Runs the Python script `~/Loppe/main.py`, renames its output `/home/admina/Loppe/output.csv` to a timestamped file, and gives all CSV files in that folder back to `admina`.
 
-## How it works
-
-1. The `sudo python3 ~/Loppe/main.py` command runs the Python script located at `~/Loppe/main.py` with superuser privileges.
-
-2. The script checks if the file `/home/admina/Loppe/output.csv` exists:
-   - If the file exists, it renames `output.csv` to a filename with the current timestamp in the format `YYYY-MM-DD_HH-MM-SS.csv`.
-   - If the file does not exist, it prints a message indicating that `output.csv` does not exist.
-
-3. The `sudo chown admina:admina /home/admina/Loppe/*.csv` command changes the ownership of all `.csv` files in the `/home/admina/Loppe/` directory to the user `admina` and group `admina`.
+---
 
 ## Usage
 
-Run this script to execute the Python script, rename the output file if it exists, and change the ownership of the resulting files.
+```console
+chmod +x Loppe.sh
+./Loppe.sh
+```
 
-Make sure to replace paths and filenames if necessary.
+Prerequisites:
 
-```shell
-#!/bin/bash
+- `bash` (the dependency check uses `BASH_SOURCE` and `source`; it fails under `sh`)
+- `sudo` and `python3`. If one is missing and the script runs in a terminal, it offers to install it with `apt-get`.
+- The shared `lib/require_tools.sh`, found by walking up from the script's folder. This repo has no `lib` folder of its own, so the `lib` repo must be cloned next to it (for example `~/git/lib`).
+- `~/Loppe/main.py` must exist and write `/home/admina/Loppe/output.csv`.
+- A user that may run `sudo`.
 
-# Run the Python script
-sudo python3 ~/Loppe/main.py
+---
 
-# Check if output.csv exists
-if [ -f "/home/admina/Loppe/output.csv" ]; then
-    # Rename output.csv to a timestamped filename
-    mv /home/admina/Loppe/output.csv "/home/admina/Loppe/$(date +'%Y-%m-%d_%H-%M-%S').csv"
-    echo "output.csv has been renamed to $(date +'%Y-%m-%d_%H-%M-%S').csv"
-else
-    echo "output.csv does not exist."
-fi
+## What the Script Does
 
-sudo chown admina:admina /home/admina/Loppe/*.csv
+### Step 1 – Dependency check
+
+Walks up from the script's folder until it finds `lib/require_tools.sh`, sources it and requires `sudo` and `python3`. Exits 1 if the library is not found.
+
+### Step 2 – Run the Python script
+
+Runs `sudo python3 ~/Loppe/main.py`.
+
+### Step 3 – Rename the output
+
+If `/home/admina/Loppe/output.csv` exists, it is renamed to `/home/admina/Loppe/YYYY-MM-DD_HH-MM-SS.csv` and the new name is printed. Otherwise it prints `output.csv does not exist.`
+
+### Step 4 – Fix ownership
+
+Runs `sudo chown admina:admina /home/admina/Loppe/*.csv`.
+
+---
+
+## Notes
+
+- `~/Loppe/main.py` uses the home folder of the user who runs the script, but the output paths are hardcoded to `/home/admina/Loppe`. Run it as `admina`, or change the paths.
+- The timestamp is computed twice (once for `mv` and once for `echo`), so the printed name can be one second off from the real file name.
+- If no CSV files exist, `chown` fails on the literal `*.csv`, but the script still finishes.
+- A newer version with a different layout lives in [Devices/RaspberryPi/Admin/Loppe](https://github.com/NenadDragic/Devices/tree/main/RaspberryPi/Admin/Loppe).

@@ -11,6 +11,7 @@ holdes lokalt og er i `.gitignore`, fordi den indeholder IP-adresser og brugerna
 ```
 Ansible/
 ├── update-all.sh              # kør alle mapper i rækkefølge
+├── Update_Ansible_RPI.sh      # kun Raspberry Pi'er: opdatér, genstart ved behov, verify
 ├── common/
 │   ├── total_update.yml       # selve opdateringen (fælles logik)
 │   └── verify.yml             # tjek om alt er opdateret
