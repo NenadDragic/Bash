@@ -10,7 +10,7 @@ holdes lokalt og er i `.gitignore`, fordi den indeholder IP-adresser og brugerna
 
 ```
 Ansible/
-├── update-all.sh              # kør alle mapper i rækkefølge
+├── update-all.sh              # kør alle mapper i rækkefølge (Ubuntu via Update_Ansible_Ubuntu.sh)
 ├── Update_Ansible_RPI.sh      # kun Raspberry Pi'er: opdatér, genstart ved behov, verify
 ├── Update_Ansible_Ubuntu.sh   # Ubuntu Server + Desktop: sudo-password pr. maskine, opdatér, verify
 ├── common/
@@ -56,5 +56,5 @@ Ubuntu-inventories sætter `ansible_become_exe=/usr/bin/sudo.ws` (se `inventory.
 Ubuntu-maskinerne har sudo med password, og hver har sin egen bruger.
 `Update_Ansible_Ubuntu.sh` spørger derfor om password pr. maskine i starten og kører
 derefter uden at spørge mere. Se [Update_Ansible_Ubuntu.md](Update_Ansible_Ubuntu.md).
-`update-all.sh` giver ikke sudo-password til Ubuntu-mapperne; brug wrapperen til dem.
+`update-all.sh` kører Ubuntu-mapperne via wrapperen, så den spørger om passwords, når den når dertil.
 
