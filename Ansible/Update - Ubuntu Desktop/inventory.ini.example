@@ -4,3 +4,9 @@
 # Sæt ikke ansible_user her – det overskriver User i ~/.ssh/config.
 [ubuntu_desktops]
 # desktop1
+
+# Ubuntu 25.10+ bruger sudo-rs som 'sudo'. Den pakker Ansibles password-prompt ind
+# i sin egen ("[sudo: <prompt>] Password:"), så ansible-core 2.14 ikke genkender den
+# og venter, til den timer ud. Den klassiske sudo ligger stadig som sudo.ws.
+[ubuntu_desktops:vars]
+ansible_become_exe=/usr/bin/sudo.ws

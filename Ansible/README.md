@@ -12,12 +12,13 @@ holdes lokalt og er i `.gitignore`, fordi den indeholder IP-adresser og brugerna
 Ansible/
 ├── update-all.sh              # kør alle mapper i rækkefølge
 ├── Update_Ansible_RPI.sh      # kun Raspberry Pi'er: opdatér, genstart ved behov, verify
+├── Update_Ansible_Ubuntu.sh   # Ubuntu Server + Desktop: sudo-password pr. maskine, opdatér, verify
 ├── common/
 │   ├── total_update.yml       # selve opdateringen (fælles logik)
 │   └── verify.yml             # tjek om alt er opdateret
 ├── Update - RPI/              # Raspberry Pi'er
-├── Update - Ubuntu Server/    # tom – ikke taget i brug endnu
-├── Update - Ubuntu Desktop/   # tom – ikke taget i brug endnu
+├── Update - Ubuntu Server/    # Ubuntu-servere (sudo med password)
+├── Update - Ubuntu Desktop/   # Ubuntu-desktops og -laptops (sudo med password)
 ├── Update - Debian Laptop/    # denne laptop (lokalt, spørger om sudo-password)
 └── docs/
 ```
@@ -44,3 +45,16 @@ cd ~/git/Bash/Ansible/"Update - RPI"
 ansible-playbook update.yml -e genstart=behov
 ansible-playbook verify.yml                # er alt opdateret?
 ```
+
+## Ubuntu 25.10 og nyere: sudo-rs
+
+Ubuntu bruger fra 25.10 `sudo-rs` som `sudo`. Den pakker Ansibles password-prompt ind
+i sin egen (`[sudo: <prompt>] Password:`), så ansible-core 2.14 ikke genkender den og
+venter til timeout. Den klassiske sudo findes stadig som `/usr/bin/sudo.ws`, så
+Ubuntu-inventories sætter `ansible_become_exe=/usr/bin/sudo.ws` (se `inventory.ini.example`).
+
+Ubuntu-maskinerne har sudo med password, og hver har sin egen bruger.
+`Update_Ansible_Ubuntu.sh` spørger derfor om password pr. maskine i starten og kører
+derefter uden at spørge mere. Se [Update_Ansible_Ubuntu.md](Update_Ansible_Ubuntu.md).
+`update-all.sh` giver ikke sudo-password til Ubuntu-mapperne; brug wrapperen til dem.
+
