@@ -127,7 +127,7 @@
     # ------------------------------------------------------------ vurdering
     - name: "Vurdering"
       vars:
-        release: "{{ ansible_distribution_release }}"
+        release: "{{ ansible_facts['distribution_release'] }}"
         pending: "{{ apt_sim.stdout_lines | select('match', '^Inst ') | map('split', ' ') | map(attribute=1) | list }}"
         phased: "{{ 'deferred due to phasing' in apt_sim.stdout }}"
         kept_back: "{{ 'have been kept back' in apt_sim.stdout }}"
@@ -142,9 +142,9 @@
       ansible.builtin.set_fact:
         checks: >-
           {{ [
-            (('✘ Release: ' ~ ansible_distribution ~ ' ' ~ ansible_distribution_version ~ ' (' ~ release ~ ') – ' ~ eol_releases[release] ~ '. Opdateringer lukker ikke nye huller.')
+            (('✘ Release: ' ~ ansible_facts['distribution'] ~ ' ' ~ ansible_facts['distribution_version'] ~ ' (' ~ release ~ ') – ' ~ eol_releases[release] ~ '. Opdateringer lukker ikke nye huller.')
                if release in eol_releases else
-             ('✔ Release: ' ~ ansible_distribution ~ ' ' ~ ansible_distribution_version ~ ' (' ~ release ~ ') er understøttet')),
+             ('✔ Release: ' ~ ansible_facts['distribution'] ~ ' ' ~ ansible_facts['distribution_version'] ~ ' (' ~ release ~ ') er understøttet')),
             (('✘ apt-get update: en kilde svarer ikke – ' ~ (apt_update.stderr_lines | select('search', apt_source_error) | first | default(apt_update.stderr_lines | first | default('ukendt fejl'))))
                if apt_update.rc != 0 or (apt_update.stderr is search(apt_source_error))
                else '✔ apt-get update: alle kilder svarer'),

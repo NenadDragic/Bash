@@ -33,7 +33,7 @@
         - name: "Start · registrér starttid"
           ansible.builtin.set_fact:
             start_ts: "{{ now().timestamp() | int }}"
-            login_user: "{{ ansible_env.SUDO_USER | default(ansible_user_id) }}"
+            login_user: "{{ ansible_facts['env'].SUDO_USER | default(ansible_facts['user_id']) }}"
 
         - name: "Start · hardware-model"
           ansible.builtin.shell: tr -d '\0' < /proc/device-tree/model
@@ -59,8 +59,8 @@
         - name: "Start · system"
           ansible.builtin.debug:
             msg:
-              - "System:    {{ ansible_distribution }} {{ ansible_distribution_version }} ({{ ansible_distribution_release }})"
-              - "Model:     {{ hw_model.stdout | default('', true) or (ansible_product_name | default('ukendt')) }}"
+              - "System:    {{ ansible_facts['distribution'] }} {{ ansible_facts['distribution_version'] }} ({{ ansible_facts['distribution_release'] }})"
+              - "Model:     {{ hw_model.stdout | default('', true) or (ansible_facts['product_name'] | default('ukendt')) }}"
               - "Bruger:    {{ login_user }}"
               - "Værktøjer: {{ tools | join(', ') or 'ingen ekstra' }}"
 
