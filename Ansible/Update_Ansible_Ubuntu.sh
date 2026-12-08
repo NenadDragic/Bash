@@ -14,7 +14,10 @@
 #   -n, --ingen-genstart   ingen genstart nogen steder
 #       --genstart-alle    genstart alle, én ad gangen
 #                          (-e genstart=nej|behov|alle virker også)
-#       --kun-server       kun "Update - Ubuntu Server"
+#       --desktop-aldrig-genstart
+#                          desktops får altid genstart=nej, også når der
+#                          er valgt genstart på kommandolinjen
+#       --kun-server      kun "Update - Ubuntu Server"
 #       --kun-desktop      kun "Update - Ubuntu Desktop"
 #       --kun-verify       spring opdateringen over, kør kun verify.yml
 #       --uden-verify      spring verify.yml over
@@ -23,7 +26,8 @@
 #
 # Standard for genstart: servere genstartes ved behov (genstart=behov).
 # Desktops genstartes aldrig af sig selv (genstart=nej), fordi nogen kan
-# sidde ved dem. Et valg om genstart på kommandolinjen gælder for begge.
+# sidde ved dem. Et valg om genstart på kommandolinjen gælder for begge,
+# medmindre --desktop-aldrig-genstart er givet (det gør update-all.sh).
 #
 # Ubuntu-maskinerne kræver sudo-password, og hver maskine har sin egen bruger.
 # Scriptet spørger derfor om password pr. maskine én gang i starten, tjekker
@@ -62,6 +66,7 @@ usage()   { sed -n '3,/^# =====/{/^# =====/d;s/^# \{0,1\}//;p;}' "$SCRIPT"; }
 
 # ---------------------------------------------------------------- argumenter
 GENSTART=""            # tom = standard pr. mappe (server: behov, desktop: nej)
+DESKTOP_NEJ=false      # true = desktops genstartes aldrig, uanset GENSTART
 RUN_UPDATE=true
 RUN_VERIFY=true
 SAMME_PW=false
@@ -74,7 +79,8 @@ while (( $# )); do
   case "$1" in
     -n|--ingen-genstart) GENSTART=nej ;;
     --genstart-alle)     GENSTART=alle ;;
-    --kun-server)        FOLDERS=("Update - Ubuntu Server") ;;
+    --desktop-aldrig-genstart) DESKTOP_NEJ=true ;;
+    --kun-server)       FOLDERS=("Update - Ubuntu Server") ;;
     --kun-desktop)       FOLDERS=("Update - Ubuntu Desktop") ;;
     --kun-verify)        RUN_UPDATE=false ;;
     --uden-verify)       RUN_VERIFY=false ;;
@@ -198,7 +204,8 @@ bump() { (( $1 > RC_MAX )) && RC_MAX=$1; }
 
 for d in "${FOLDERS[@]}"; do
   [[ -n "${HOSTS[$d]:-}" ]] || continue
-  if [[ -n "$GENSTART" ]]; then g=$GENSTART
+  if [[ "$d" == *Desktop* ]] && $DESKTOP_NEJ; then g=nej
+  elif [[ -n "$GENSTART" ]]; then g=$GENSTART
   elif [[ "$d" == *Desktop* ]]; then g=nej
   else g=behov; fi
 

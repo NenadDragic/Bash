@@ -11,6 +11,7 @@ This script runs the Ansible "Total Update" playbook for every machine type, one
    The two Ubuntu folders are the exception: they are collected and run together through [Update_Ansible_Ubuntu.sh](Update_Ansible_Ubuntu.md) just before the laptop, because every Ubuntu machine has its own sudo password. The wrapper asks for those passwords per machine when it starts. It gets:
    - `--uden-verify`, like the other folders, which do not run `verify.yml` either,
    - `-n` unless a `genstart=` value was given, so "no reboot" applies to Ubuntu too (the wrapper's own default would reboot servers),
+   - `--desktop-aldrig-genstart`, so Ubuntu Desktop machines (for example Education) are never rebooted from here, even with `-e genstart=behov` or `alle`; someone may be using them,
    - `--kun-server` or `--kun-desktop` when only one of the two folders has hosts or is not skipped,
    - all other arguments except `-K`/`--ask-become-pass`, which the wrapper refuses because it asks for passwords itself.
 5. Records success or failure per folder, and finally prints the list of results and the total duration.
@@ -51,6 +52,9 @@ Requires `ansible` and `ansible-playbook`, and a filled-in `inventory.ini` in ea
 # fordi hver Ubuntu-maskine har sit eget sudo-password. Den spørger om dem
 # pr. maskine, når den starter. Uden -e genstart=… får den -n, så "ingen
 # genstart" også gælder Ubuntu; -K fjernes, fordi wrapperen selv spørger.
+# Ubuntu Desktop (fx Education) genstartes aldrig herfra – heller ikke med
+# -e genstart=behov|alle – fordi nogen kan sidde ved dem. Wrapperen får
+# derfor altid --desktop-aldrig-genstart.
 # Sæt SKIP="Update - Debian Laptop" (eller flere, adskilt af |) for at springe mapper over.
 # =============================================================================
 
@@ -96,7 +100,7 @@ run_ubuntu() {  # kør de indsamlede Ubuntu-mapper via wrapperen
   if [[ ! -x "$UBUNTU_WRAPPER" ]]; then
     RESULT+=("${RED}✘${RESET}  Ubuntu: $UBUNTU_WRAPPER mangler eller er ikke eksekverbar"); return
   fi
-  "$UBUNTU_WRAPPER" --uden-verify "${args[@]}"
+  "$UBUNTU_WRAPPER" --uden-verify --desktop-aldrig-genstart "${args[@]}"
   local rc=$?
   case $rc in
     0) RESULT+=("${GREEN}✔${RESET}  Ubuntu (${label}): se oversigten ovenfor") ;;

@@ -14,6 +14,9 @@
 # fordi hver Ubuntu-maskine har sit eget sudo-password. Den spørger om dem
 # pr. maskine, når den starter. Uden -e genstart=… får den -n, så "ingen
 # genstart" også gælder Ubuntu; -K fjernes, fordi wrapperen selv spørger.
+# Ubuntu Desktop (fx Education) genstartes aldrig herfra – heller ikke med
+# -e genstart=behov|alle – fordi nogen kan sidde ved dem. Wrapperen får
+# derfor altid --desktop-aldrig-genstart.
 # Sæt SKIP="Update - Debian Laptop" (eller flere, adskilt af |) for at springe mapper over.
 # =============================================================================
 
@@ -59,7 +62,7 @@ run_ubuntu() {  # kør de indsamlede Ubuntu-mapper via wrapperen
   if [[ ! -x "$UBUNTU_WRAPPER" ]]; then
     RESULT+=("${RED}✘${RESET}  Ubuntu: $UBUNTU_WRAPPER mangler eller er ikke eksekverbar"); return
   fi
-  "$UBUNTU_WRAPPER" --uden-verify "${args[@]}"
+  "$UBUNTU_WRAPPER" --uden-verify --desktop-aldrig-genstart "${args[@]}"
   local rc=$?
   case $rc in
     0) RESULT+=("${GREEN}✔${RESET}  Ubuntu (${label}): se oversigten ovenfor") ;;

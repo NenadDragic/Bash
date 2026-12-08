@@ -38,6 +38,7 @@ Ubuntu 25.10 and newer use `sudo-rs` as `sudo`. It wraps Ansible's password prom
 | `-n`, `--ingen-genstart` | No reboot anywhere. |
 | `--genstart-alle` | Reboot all machines, one at a time. |
 | `-e genstart=nej\|behov\|alle` | Same as the two options above. Other `-e` values go to `update.yml`. |
+| `--desktop-aldrig-genstart` | Desktops always get `genstart=nej`, even when a reboot option is given. `update-all.sh` always passes it. |
 | `--kun-server` / `--kun-desktop` | Only one of the two folders. |
 | `--kun-verify` | Skip the update, run only `verify.yml`. |
 | `--uden-verify` | Skip `verify.yml`. |
@@ -46,7 +47,7 @@ Ubuntu 25.10 and newer use `sudo-rs` as `sudo`. It wraps Ansible's password prom
 | `-v` … `-vvvv` | Passed to both playbooks. |
 | `-h`, `--help` | Print the help text from the script's header. |
 
-Default reboot: servers `genstart=behov` (reboot when needed), desktops `genstart=nej` (someone may be using them; reboot yourself when the summary says so). A reboot option on the command line applies to both.
+Default reboot: servers `genstart=behov` (reboot when needed), desktops `genstart=nej` (someone may be using them; reboot yourself when the summary says so). A reboot option on the command line applies to both, unless `--desktop-aldrig-genstart` is given.
 
 ## Exit codes
 
