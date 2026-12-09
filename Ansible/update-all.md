@@ -8,6 +8,7 @@ This script runs the Ansible "Total Update" playbook for every machine type, one
 2. Goes through the folders in a fixed order: `Update - RPI`, `Update - Ubuntu Server`, `Update - Ubuntu Desktop`, `Update - Debian Laptop`.
 3. Skips a folder if it is named in the `SKIP` environment variable, if it has no `update.yml`, or if `ansible all --list-hosts` reports no hosts for it (empty `inventory.ini`).
 4. Otherwise prints a section header with the host count and runs `ansible-playbook update.yml` inside the folder, passing on all arguments given to the script.
+   `Update - RPI` is run through [Update_Ansible_RPI.sh](Update_Ansible_RPI.md) instead, which checks sudo on each Pi first and asks for a password only where sudo needs one. It gets `--uden-verify`, `-n` unless a `genstart=` value was given (so the default stays "no reboot"), and all other arguments except `-K`/`--ask-become-pass`.
    The two Ubuntu folders are the exception: they are collected and run together through [Update_Ansible_Ubuntu.sh](Update_Ansible_Ubuntu.md) just before the laptop, because every Ubuntu machine has its own sudo password. The wrapper asks for those passwords per machine when it starts. It gets:
    - `--uden-verify`, like the other folders, which do not run `verify.yml` either,
    - `-n` unless a `genstart=` value was given, so "no reboot" applies to Ubuntu too (the wrapper's own default would reboot servers),
@@ -30,7 +31,7 @@ Requires `ansible` and `ansible-playbook`, and a filled-in `inventory.ini` in ea
 ## Notes
 
 - The laptop folder is run last; it asks for the sudo password and is never rebooted from here.
-- With Ubuntu machines in the inventories you are asked for their sudo passwords after the Raspberry Pis are done, so stay at the terminal until the Ubuntu step has started.
+- Sudo passwords are asked for at the start of each step: first for the Pis that need one (none while they still have NOPASSWD sudo), then for the Ubuntu machines after the Pis are done. Stay at the terminal until the Ubuntu step has started.
 - A failing playbook does not stop the script: the remaining folders still run, and the failure is shown in the final list.
 - The script always exits 0, even if a playbook failed - read the summary.
 - Output is in Danish.
@@ -48,6 +49,9 @@ Requires `ansible` and `ansible-playbook`, and a filled-in `inventory.ini` in ea
 # Rækkefølge: Raspberry Pi → Ubuntu Server → Ubuntu Desktop → Debian-laptop.
 # Mapper uden hosts i inventory.ini springes over. Laptoppen tages sidst,
 # spørger om sudo-password og genstartes aldrig herfra.
+# Raspberry Pi køres via Update_Ansible_RPI.sh, som selv tjekker sudo pr. Pi
+# og kun spørger om password, hvor sudo ikke er sat op uden (NOPASSWD).
+# Uden -e genstart=… får den -n, så "ingen genstart" også gælder Pi'erne.
 # Ubuntu Server og Ubuntu Desktop køres samlet via Update_Ansible_Ubuntu.sh,
 # fordi hver Ubuntu-maskine har sit eget sudo-password. Den spørger om dem
 # pr. maskine, når den starter. Uden -e genstart=… får den -n, så "ingen
@@ -70,6 +74,7 @@ cd "$(dirname "$(readlink -f "$0")")" || exit 1
 
 FOLDERS=("Update - RPI" "Update - Ubuntu Server" "Update - Ubuntu Desktop" "Update - Debian Laptop")
 UBUNTU_WRAPPER="./Update_Ansible_Ubuntu.sh"
+RPI_WRAPPER="./Update_Ansible_RPI.sh"
 declare -a RESULT=()
 declare -a UBUNTU_RUN=()   # Ubuntu-mapper med hosts, køres samlet
 START=$(date +%s)
@@ -109,6 +114,29 @@ run_ubuntu() {  # kør de indsamlede Ubuntu-mapper via wrapperen
   esac
 }
 
+run_rpi() {  # $1 = antal hosts, resten = argumenter til ansible-playbook
+  local n=$1 args=() a genstart=false
+  shift
+  for a in "$@"; do
+    case "$a" in
+      -K|--ask-become-pass) ;;                       # wrapperen spørger selv
+      *) [[ "$a" =~ ^genstart= ]] && genstart=true; args+=("$a") ;;
+    esac
+  done
+  $genstart || args=(-n "${args[@]}")
+  section "Update - RPI  (${n} host(s)) – via Update_Ansible_RPI.sh"
+  if [[ ! -x "$RPI_WRAPPER" ]]; then
+    RESULT+=("${RED}✘${RESET}  Update - RPI: $RPI_WRAPPER mangler eller er ikke eksekverbar"); return
+  fi
+  "$RPI_WRAPPER" --uden-verify "${args[@]}"
+  local rc=$?
+  case $rc in
+    0) RESULT+=("${GREEN}✔${RESET}  Update - RPI: ${n} host(s) – se oversigten ovenfor") ;;
+    4) RESULT+=("${RED}✘${RESET}  Update - RPI: en eller flere kunne ikke nås eller fik forkert password (exit 4)") ;;
+    *) RESULT+=("${RED}✘${RESET}  Update - RPI: fejlede (exit $rc) – se output ovenfor") ;;
+  esac
+}
+
 for d in "${FOLDERS[@]}"; do
   if [[ -n "${SKIP:-}" && "|${SKIP}|" == *"|${d}|"* ]]; then
     RESULT+=("${YELLOW}⏭${RESET}  ${d}: sprunget over (SKIP)"); continue
@@ -125,6 +153,7 @@ for d in "${FOLDERS[@]}"; do
     UBUNTU_RUN+=("$d"); continue
   fi
   [[ "$d" == "Update - Debian Laptop" ]] && { run_ubuntu "$@"; UBUNTU_RUN=(); }
+  if [[ "$d" == "Update - RPI" ]]; then run_rpi "$count" "$@"; continue; fi
 
   section "${d}  (${count} host(s))"
   if (cd "$d" && ansible-playbook update.yml "$@"); then

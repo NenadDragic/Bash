@@ -15,9 +15,20 @@
 #                          (-e genstart=nej|behov|alle virker også)
 #       --kun-verify       spring opdateringen over, kør kun verify.yml
 #       --uden-verify      spring verify.yml over
+#       --samme-password   brug det første sudo-password til alle Pi'er,
+#                          hvor det virker (spørg kun igen, hvor det ikke gør)
 #   -h, --help             vis denne hjælp
 #
-# --limit/-l, -K/--ask-become-pass og -v/-vv/-vvv gælder også for verify.yml.
+# Sudo: før kørslen tjekkes hver Pi. Virker "sudo -n" (NOPASSWD), spørges der
+# ikke. Ellers spørges der om sudo-password én gang pr. Pi (3 forsøg), og det
+# tjekkes. En Pi, der ikke kan nås eller får forkert password 3 gange, tages
+# ud af kørslen. Passwords ligger kun i hukommelsen: hver Pi's password lægges
+# i miljøvariablen BECOME_PW_<host> for ansible-playbook, og
+# ansible_become_password slår det op pr. host – så alle Pi'er stadig køres i
+# ét kald (genstart én ad gangen), uden at noget skrives til disk eller ses
+# på kommandolinjen i ps.
+#
+# --limit/-l og -v/-vv/-vvv gælder også for verify.yml. -K bruges ikke.
 # verify.yml springes over ved --check, --syntax-check og --list-*.
 #
 # Ansibles egen log (uden farvekoder) gemmes i ~/.local/state/ansible-update/.
@@ -60,9 +71,10 @@ resultat() {  # $1 = playbook, $2 = exit-kode
 GENSTART=behov
 RUN_UPDATE=true
 RUN_VERIFY=true
+SAMME_PW=false
 UPDATE_ARGS=()
 VERIFY_ARGS=()
-LIMIT_ARGS=()
+LIMIT_PAT=""           # --limit samles her og gives til alle kald til sidst
 
 while (( $# )); do
   case "$1" in
@@ -70,13 +82,16 @@ while (( $# )); do
     --genstart-alle)     GENSTART=alle ;;
     --kun-verify)        RUN_UPDATE=false ;;
     --uden-verify)       RUN_VERIFY=false ;;
+    --samme-password)    SAMME_PW=true ;;
     -h|--help)           usage; exit 0 ;;
     -l|--limit)
       [[ $# -ge 2 ]] || fejl "$1 kræver et argument, fx $1 pi1"
-      UPDATE_ARGS+=("$1" "$2"); VERIFY_ARGS+=("$1" "$2"); LIMIT_ARGS+=("$1" "$2"); shift ;;
-    --limit=*|-l?*)
-      UPDATE_ARGS+=("$1"); VERIFY_ARGS+=("$1"); LIMIT_ARGS+=("$1") ;;
-    -K|--ask-become-pass|-v|-vv|-vvv|-vvvv|--verbose)
+      LIMIT_PAT="$2"; shift ;;
+    --limit=*) LIMIT_PAT="${1#--limit=}" ;;
+    -l?*)      LIMIT_PAT="${1#-l}" ;;
+    -K|--ask-become-pass|--become-password-file|--become-pass-file)
+      fejl "$1 bruges ikke her – scriptet spørger selv om sudo-password pr. Pi, hvor det er nødvendigt" ;;
+    -v|-vv|-vvv|-vvvv|--verbose)
       UPDATE_ARGS+=("$1"); VERIFY_ARGS+=("$1") ;;
     -e|--extra-vars)     # -e genstart=… styres af scriptet, så overskriften passer
       [[ $# -ge 2 ]] || fejl "$1 kræver et argument"
@@ -105,11 +120,13 @@ for f in update.yml verify.yml; do
   [[ -f "$f" ]] || fejl "$f mangler i $RPI_DIR"
 done
 
-# sed læser hele output, så ansible ikke får SIGPIPE
-COUNT=$(ansible all --list-hosts "${LIMIT_ARGS[@]}" 2>/dev/null | sed -n 's/^ *hosts (\([0-9]\+\)):.*/\1/p' | head -1)
-COUNT=${COUNT:-0}
+# Hosts efter --limit. sed læser hele output, så ansible ikke får SIGPIPE.
+LIMIT_ARGS=()
+[[ -n "$LIMIT_PAT" ]] && LIMIT_ARGS=(--limit "$LIMIT_PAT")
+mapfile -t HOSTS < <(ansible all --list-hosts "${LIMIT_ARGS[@]}" 2>/dev/null | sed -n '2,$s/^ \+//p')
+COUNT=${#HOSTS[@]}
 if (( COUNT == 0 )); then
-  (( ${#LIMIT_ARGS[@]} )) && fejl "Ingen hosts i inventory.ini matcher ${LIMIT_ARGS[*]}"
+  [[ -n "$LIMIT_PAT" ]] && fejl "Ingen hosts i inventory.ini matcher --limit $LIMIT_PAT"
   fejl "Ingen hosts i $RPI_DIR/inventory.ini"
 fi
 
@@ -124,6 +141,61 @@ find "$LOG_DIR" -maxdepth 1 -name 'rpi-*.log' -mtime +90 -delete 2>/dev/null
 LOG="$LOG_DIR/rpi-$(date +%Y%m%d-%H%M%S).log"
 export ANSIBLE_LOG_PATH="$LOG"
 
+# ---------------------------------------------------------------- sudo
+# ansible_become_password slås op pr. host i miljøvariablen BECOME_PW_<host>
+# (tegn uden for A-Z, a-z, 0-9 bliver til _). Tom = sudo uden password.
+# shellcheck disable=SC2016  # {{ }} er Jinja, ikke shell
+BECOME_EXTRA='ansible_become_password={{ lookup("ansible.builtin.env", "BECOME_PW_" ~ (inventory_hostname | regex_replace("[^A-Za-z0-9]", "_"))) }}'
+pw_var() { echo "BECOME_PW_${1//[^A-Za-z0-9]/_}"; }
+
+pw_ok() {  # $1 host, $2 password – exit 0 hvis sudo virker med det password
+  env "$(pw_var "$1")=$2" ANSIBLE_LOG_PATH=/dev/null ansible "$1" -b \
+    -m ansible.builtin.command -a true -e "$BECOME_EXTRA" >/dev/null 2>&1
+}
+
+declare -a SKIP_HOSTS=()
+FAELLES_PW=""
+section "Sudo – ${COUNT} Pi(er)"
+for h in "${HOSTS[@]}"; do
+  if ! ANSIBLE_LOG_PATH=/dev/null ansible "$h" -m ansible.builtin.ping >/dev/null 2>&1; then
+    echo -e "  ${RED}✘${RESET}  $h: kunne ikke nås (slukket eller uden net?) – tages ud"
+    SKIP_HOSTS+=("$h"); continue
+  fi
+  # sudo -n spørger aldrig og tæller ikke som et forkert password-forsøg
+  if ANSIBLE_LOG_PATH=/dev/null ansible "$h" -m ansible.builtin.command -a "sudo -n true" >/dev/null 2>&1; then
+    export "$(pw_var "$h")="
+    echo -e "  ${GREEN}✔${RESET}  $h: sudo uden password (NOPASSWD)"; continue
+  fi
+  ok=false
+  if [[ -n "$FAELLES_PW" ]] && pw_ok "$h" "$FAELLES_PW"; then
+    export "$(pw_var "$h")=$FAELLES_PW"; ok=true
+  fi
+  for forsoeg in 1 2 3; do
+    $ok && break
+    [[ -t 0 ]] || fejl "$h kræver sudo-password, men scriptet kører ikke i en terminal"
+    read -rsp "  sudo-password for $h: " p </dev/tty; echo
+    if pw_ok "$h" "$p"; then
+      export "$(pw_var "$h")=$p"; ok=true
+      $SAMME_PW && FAELLES_PW="$p"
+    else
+      echo -e "  ${YELLOW}⚠${RESET}  forkert password (forsøg $forsoeg af 3)"
+    fi
+  done
+  unset p
+  if $ok; then echo -e "  ${GREEN}✔${RESET}  $h: sudo OK"
+  else echo -e "  ${RED}✘${RESET}  $h: forkert sudo-password 3 gange – tages ud"; SKIP_HOSTS+=("$h"); fi
+done
+unset FAELLES_PW
+
+if (( ${#SKIP_HOSTS[@]} )); then
+  (( ${#SKIP_HOSTS[@]} == COUNT )) && fejl "Ingen Pi'er tilbage at køre på"
+  LIMIT_PAT="${LIMIT_PAT:-all}"
+  for h in "${SKIP_HOSTS[@]}"; do LIMIT_PAT+=":!$h"; done
+fi
+RUN_ARGS=(-e "$BECOME_EXTRA")
+[[ -n "$LIMIT_PAT" ]] && RUN_ARGS+=(--limit "$LIMIT_PAT")
+COUNT=$(( COUNT - ${#SKIP_HOSTS[@]} ))
+
 # ---------------------------------------------------------------- kørsel
 START=$(date +%s)
 RC_UPDATE=0
@@ -131,7 +203,7 @@ RC_VERIFY=0
 
 if $RUN_UPDATE; then
   section "Opdatering – ${COUNT} Pi(er), genstart=${GENSTART}"
-  ansible-playbook update.yml -e "genstart=${GENSTART}" "${UPDATE_ARGS[@]}"
+  ansible-playbook update.yml -e "genstart=${GENSTART}" "${RUN_ARGS[@]}" "${UPDATE_ARGS[@]}"
   RC_UPDATE=$?
 fi
 
@@ -142,7 +214,7 @@ if $RUN_VERIFY; then
       VERIFY_SKIPPED="update.yml stoppede med exit ${RC_UPDATE}" ;;
     *)
       section "Verify – er alt opdateret?"
-      ansible-playbook verify.yml "${VERIFY_ARGS[@]}"
+      ansible-playbook verify.yml "${RUN_ARGS[@]}" "${VERIFY_ARGS[@]}"
       RC_VERIFY=$? ;;
   esac
 fi
@@ -158,8 +230,13 @@ if $RUN_VERIFY; then
     resultat "verify.yml" "$RC_VERIFY"
   fi
 fi
+for h in "${SKIP_HOSTS[@]}"; do
+  echo -e "  ${RED}✘${RESET}  $h: sprunget over (kunne ikke nås eller forkert sudo-password)"
+done
 echo -e "\n  ${BOLD}Varighed:${RESET} $((ELAPSED / 60))m $((ELAPSED % 60))s"
 echo -e "  ${BOLD}Log:${RESET}      $LOG"
 
 (( RC_UPDATE != 0 )) && exit "$RC_UPDATE"
-exit "$RC_VERIFY"
+(( RC_VERIFY != 0 )) && exit "$RC_VERIFY"
+(( ${#SKIP_HOSTS[@]} )) && exit 4
+exit 0

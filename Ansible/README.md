@@ -11,7 +11,7 @@ holdes lokalt og er i `.gitignore`, fordi den indeholder IP-adresser og brugerna
 ```
 Ansible/
 ├── update-all.sh              # kør alle mapper i rækkefølge (Ubuntu via Update_Ansible_Ubuntu.sh)
-├── Update_Ansible_RPI.sh      # kun Raspberry Pi'er: opdatér, genstart ved behov, verify
+├── Update_Ansible_RPI.sh      # kun Raspberry Pi'er: sudo-tjek/password pr. Pi, opdatér, genstart ved behov, verify
 ├── Update_Ansible_Ubuntu.sh   # Ubuntu Server + Desktop: sudo-password pr. maskine, opdatér, verify
 ├── common/
 │   ├── total_update.yml       # selve opdateringen (fælles logik)
@@ -57,4 +57,9 @@ Ubuntu-maskinerne har sudo med password, og hver har sin egen bruger.
 `Update_Ansible_Ubuntu.sh` spørger derfor om password pr. maskine i starten og kører
 derefter uden at spørge mere. Se [Update_Ansible_Ubuntu.md](Update_Ansible_Ubuntu.md).
 `update-all.sh` kører Ubuntu-mapperne via wrapperen, så den spørger om passwords, når den når dertil.
+
+Raspberry Pi'erne køres på samme måde via `Update_Ansible_RPI.sh`: den tjekker
+først `sudo -n` på hver Pi og spørger kun om password, hvor sudo ikke er sat op
+uden (NOPASSWD). Så virker den både før og efter, at `010_pi-nopasswd` er fjernet.
+Se [Update_Ansible_RPI.md](Update_Ansible_RPI.md).
 
